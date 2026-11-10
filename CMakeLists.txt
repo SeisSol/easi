@@ -47,15 +47,33 @@ if (LUA)
     find_package(Lua REQUIRED)
 endif()
 
+# ASAGI reads NetCDF files; easi itself does not. NetCDF is linked only when a static ASAGI leaves
+# it, and the HDF5 high-level library it needs, to the final link.
+set(EASI_ASAGI_STATIC OFF)
 if(ASAGI)
-    find_package (HDF5 REQUIRED COMPONENTS C HL)
-    find_package (NetCDF REQUIRED)
-
     find_package (asagi)
-    if (NOT asagi_FOUND)
+    if (asagi_FOUND)
+        get_target_property(_asagi_target asagi::asagi ALIASED_TARGET)
+        if (NOT _asagi_target)
+            set(_asagi_target asagi::asagi)
+        endif()
+        get_target_property(_asagi_type ${_asagi_target} TYPE)
+        if (_asagi_type STREQUAL "STATIC_LIBRARY")
+            set(EASI_ASAGI_STATIC ON)
+        endif()
+    else()
         find_package (PkgConfig REQUIRED)
         pkg_check_modules (ASAGI REQUIRED IMPORTED_TARGET asagi)
         add_library(asagi::asagi ALIAS PkgConfig::ASAGI)
+        # (the list also names the libraries that ASAGI needs itself, e.g. NUMA)
+        if (NOT ASAGI_LINK_LIBRARIES MATCHES "asagi\\${CMAKE_SHARED_LIBRARY_SUFFIX}(;|$)")
+            set(EASI_ASAGI_STATIC ON)
+        endif()
+    endif()
+
+    if (EASI_ASAGI_STATIC)
+        find_package (HDF5 REQUIRED COMPONENTS C HL)
+        find_package (NetCDF REQUIRED)
     endif()
 endif()
 
@@ -177,14 +195,15 @@ if(ASAGI)
     target_link_libraries(easi
         PUBLIC
             asagi::asagi
-            ${NetCDF_LIBRARY}
-            ${HDF5_C_HL_LIBRARIES} ${HDF5_C_LIBRARIES}
-    )
-    target_include_directories(easi PUBLIC ${NetCDF_INCLUDE_DIRS})
-    target_link_libraries(easi
-            PUBLIC
             MPI::MPI_CXX
     )
+    if (EASI_ASAGI_STATIC)
+        target_link_libraries(easi
+            PUBLIC
+                ${NetCDF_LIBRARIES}
+                ${HDF5_C_HL_LIBRARIES} ${HDF5_C_LIBRARIES}
+        )
+    endif()
     target_compile_definitions(easi PRIVATE EASI_USE_ASAGI)
 endif()
 
@@ -252,8 +271,10 @@ install(
 
 if(EASICUBE)
     if (ASAGI)
+        # easicube writes its output with NetCDF
+        find_package (NetCDF REQUIRED)
         add_executable (easicube tools/easicube.cpp)
-        target_link_libraries(easicube PRIVATE easi)
+        target_link_libraries(easicube PRIVATE easi NetCDF::NetCDF)
         target_compile_definitions(easicube PRIVATE EASI_USE_ASAGI)
         set_target_properties (easicube PROPERTIES
             INSTALL_RPATH_USE_LINK_PATH TRUE
