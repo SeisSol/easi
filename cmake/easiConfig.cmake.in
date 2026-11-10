@@ -2,7 +2,7 @@
 set(EASI_IMPALAJIT_BACKEND @IMPALAJIT_BACKEND@)
 set(EASI_IMPALAJIT @IMPALAJIT@)
 set(EASI_ASAGI @ASAGI@)
-set(EASI_ASAGI_STATIC @EASI_ASAGI_STATIC@)
+set(EASI_ASAGI_NETCDF @EASI_ASAGI_NETCDF@)
 
 include(CMakeFindDependencyMacro)
 
@@ -18,8 +18,8 @@ if (EASI_ASAGI)
             add_library(asagi::asagi ALIAS PkgConfig::ASAGI)
         endif()
     endif()
-    if (EASI_ASAGI_STATIC)
-        # the link interface of a static ASAGI may name the target of a CMake-built NetCDF
+    if (EASI_ASAGI_NETCDF)
+        # the link interface of easi may then name the target of a CMake-built NetCDF
         find_package(netCDF QUIET CONFIG)
     endif()
 endif()

@@ -47,19 +47,22 @@ if (LUA)
     find_package(Lua REQUIRED)
 endif()
 
-# ASAGI reads NetCDF files; easi itself does not. NetCDF is linked only when a static ASAGI leaves
-# it, and the HDF5 high-level library it needs, to the final link.
-set(EASI_ASAGI_STATIC OFF)
+# ASAGI reads the files; easi itself does not. An ASAGI whose package config tells which readers
+# it has (asagi_HDF5) brings the libraries it uses along. An older static ASAGI leaves NetCDF, and
+# the HDF5 high-level library NetCDF needs, to the final link.
+set(EASI_ASAGI_NETCDF OFF)
 if(ASAGI)
     find_package (asagi)
     if (asagi_FOUND)
-        get_target_property(_asagi_target asagi::asagi ALIASED_TARGET)
-        if (NOT _asagi_target)
-            set(_asagi_target asagi::asagi)
-        endif()
-        get_target_property(_asagi_type ${_asagi_target} TYPE)
-        if (_asagi_type STREQUAL "STATIC_LIBRARY")
-            set(EASI_ASAGI_STATIC ON)
+        if (NOT DEFINED asagi_HDF5)
+            get_target_property(_asagi_target asagi::asagi ALIASED_TARGET)
+            if (NOT _asagi_target)
+                set(_asagi_target asagi::asagi)
+            endif()
+            get_target_property(_asagi_type ${_asagi_target} TYPE)
+            if (_asagi_type STREQUAL "STATIC_LIBRARY")
+                set(EASI_ASAGI_NETCDF ON)
+            endif()
         endif()
     else()
         find_package (PkgConfig REQUIRED)
@@ -67,11 +70,11 @@ if(ASAGI)
         add_library(asagi::asagi ALIAS PkgConfig::ASAGI)
         # (the list also names the libraries that ASAGI needs itself, e.g. NUMA)
         if (NOT ASAGI_LINK_LIBRARIES MATCHES "asagi\\${CMAKE_SHARED_LIBRARY_SUFFIX}(;|$)")
-            set(EASI_ASAGI_STATIC ON)
+            set(EASI_ASAGI_NETCDF ON)
         endif()
     endif()
 
-    if (EASI_ASAGI_STATIC)
+    if (EASI_ASAGI_NETCDF)
         find_package (HDF5 REQUIRED COMPONENTS C HL)
         find_package (NetCDF REQUIRED)
     endif()
@@ -197,7 +200,7 @@ if(ASAGI)
             asagi::asagi
             MPI::MPI_CXX
     )
-    if (EASI_ASAGI_STATIC)
+    if (EASI_ASAGI_NETCDF)
         target_link_libraries(easi
             PUBLIC
                 ${NetCDF_LIBRARIES}

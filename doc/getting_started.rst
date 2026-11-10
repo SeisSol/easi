@@ -15,9 +15,9 @@ Easi depends on the following three projects:
 -  `Lua <https://www.lua.org/download.html>`__
 
 Only yaml-cpp (version 0.6.x) is a required dependency.
-easi does not link NetCDF itself: ASAGI reads NetCDF files and brings the library with it.
-Only for a static ASAGI, easi links NetCDF and the HDF5 high-level library in its place;
-``easicube`` writes NetCDF files and needs NetCDF in any case.
+easi does not link NetCDF itself: ASAGI reads the files and brings the libraries it uses with it.
+Only for a static ASAGI from before its HDF5 support, easi links NetCDF and the HDF5 high-level
+library in its place; ``easicube`` writes NetCDF files and needs NetCDF in any case.
 The compilation of dependencies is detailed in :doc:`compiling_dependencies`.
 
 Compilation
