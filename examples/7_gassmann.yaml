@@ -1,5 +1,7 @@
 ### Compute the gassman equivalent of a poroelastic material
 ### De la Puente et al.: Discontinuous Galerkin methods for wave propagation in poroelastic media (2008) eq (44)
+### The undrained bulk modulus is bulk_matrix + alpha^2 M, with alpha^2 M = a / (b + c - d) below;
+### lambda is a Lame parameter, so the undrained lambda is lambda + alpha^2 M.
 ### First read poroelastic material parameters
 !EvalModel
 parameters: [bulk_solid, bulk_fluid, porosity, rho, rho_fluid, mu, lambda]
@@ -15,7 +17,7 @@ model: !Include 7_poroelastic.yaml
 #     b = porosity / bulk_fluid;
 #     c = (1 - porosity) / bulk_solid;
 #     d = bulk_matrix / pow(bulk_solid, 2);
-#     return bulk_matrix + a / (b + c - d);
+#     return lambda + a / (b + c - d);
 ### Evaluate Gassmann equivalent as LuaMap (requires Lua)
 components: !LuaMap
   returns: [rho, mu, lambda]
@@ -29,6 +31,6 @@ components: !LuaMap
       return {
         rho = x["porosity"] * x["rho_fluid"] + (1-x["porosity"]) * x["rho"],
         mu  = x["mu"],
-        lambda = bulk_matrix + a / (b + c - d)
+        lambda = x["lambda"] + a / (b + c - d)
        }
     end
