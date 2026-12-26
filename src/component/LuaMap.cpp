@@ -9,13 +9,11 @@ extern "C" {
 #include <lualib.h>
 }
 #include <cassert>
+#include <cstdlib>
 #include <iostream>
+#include <mutex>
 #include <ostream>
 #include <stdexcept>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 #ifdef EASI_LUA_LMATHX
 extern "C" int luaopen_mathx(lua_State* L);
@@ -56,89 +54,107 @@ static std::string loadCodeLmathX() { return ""; }
 
 namespace easi {
 
-double getField(lua_State* L, const std::string& key) {
-  lua_pushstring(L, key.data());
-  lua_gettable(L, -2);
-  if (!lua_isnumber(L, -1)) {
-    std::cerr << "Tried key " << key << " but it did not return a number." << std::endl;
+lua_State* LuaMap::takeState() {
+  {
+    const std::lock_guard<std::mutex> lock(idleStatesMutex);
+    if (!idleStates.empty()) {
+      auto* luaState = idleStates.back();
+      idleStates.pop_back();
+      return luaState;
+    }
+  }
+
+  auto* luaState = luaL_newstate();
+  luaL_openlibs(luaState);
+
+  loadLmathx(luaState);
+
+  const auto status = luaL_dostring(luaState, function.data());
+  if (status != 0) {
+    std::cerr << "Couldn't load script: " << lua_tostring(luaState, -1);
     std::abort();
   }
-  const auto result = lua_tonumber(L, -1);
-  lua_pop(L, 1);
-  return result;
+  return luaState;
+}
+
+void LuaMap::giveBackState(lua_State* luaState) {
+  const std::lock_guard<std::mutex> lock(idleStatesMutex);
+  idleStates.push_back(luaState);
 }
 
 void LuaMap::executeLuaFunction(const Matrix<double>& x, Matrix<double>& y) {
-#ifdef _OPENMP
-  const auto numStates = omp_get_max_threads();
-#else
-  const auto numStates = 1;
-#endif
-  if (luaStates.size() < numStates) {
-    luaStates.resize(numStates);
-  }
+  const int numInputs = idxToInputName.size();
+  const int numOutputs = idxToOutputName.size();
 
 #ifdef _OPENMP
 #pragma omp parallel
 #endif
   {
-#ifdef _OPENMP
-    auto& luaState = luaStates[omp_get_thread_num()];
-#else
-    auto& luaState = luaStates[0];
-#endif
-    if (luaState == nullptr) {
-      luaState = luaL_newstate();
-      luaL_openlibs(luaState);
-
-      loadLmathx(luaState);
-
-      const auto status = luaL_dostring(luaState, function.data());
-      if (status != 0) {
-        std::cerr << "Couldn't load script: " << lua_tostring(luaState, -1);
-        std::abort();
-      }
-    }
+    auto* luaState = takeState();
 
     // Save stack size
-    const auto top = lua_gettop(luaState);
+    const auto bottom = lua_gettop(luaState);
+
+    // The function, the names of its inputs and outputs, and the table with its input stay on the
+    // stack for all points: no point needs to look up a name, or a table of its own.
+    luaL_checkstack(luaState, numInputs + numOutputs + LUA_MINSTACK, "too many inputs or outputs");
+    lua_getglobal(luaState, "f");
+    const auto functionIdx = lua_gettop(luaState);
+    for (const auto& name : idxToInputName) {
+      lua_pushstring(luaState, name.data());
+    }
+    for (const auto& name : idxToOutputName) {
+      lua_pushstring(luaState, name.data());
+    }
+    const auto inputNameIdx = functionIdx + 1;
+    const auto outputNameIdx = inputNameIdx + numInputs;
+    lua_createtable(luaState, numInputs, numInputs);
+    const auto inputIdx = lua_gettop(luaState);
 
 #ifdef _OPENMP
 #pragma omp for
 #endif
     for (unsigned row = 0; row < y.rows(); ++row) {
-      // Push function and arguments to stack
-      lua_getglobal(luaState, "f"); // the function
-
-      // Add table as input: x holds coordinates
-      lua_newtable(luaState);
-
-      for (int i = 0; i < x.cols(); ++i) {
+      // Fill the input: x holds coordinates
+      for (int i = 0; i < numInputs; ++i) {
         // Support x[1] indexing
-        lua_pushnumber(luaState, i + 1);
         lua_pushnumber(luaState, x(row, i));
-        lua_rawset(luaState, -3);
+        lua_rawseti(luaState, inputIdx, i + 1);
 
         // Support x["x"] indexing
-        lua_pushstring(luaState, idxToInputName[i].data());
+        lua_pushvalue(luaState, inputNameIdx + i);
         lua_pushnumber(luaState, x(row, i));
-        lua_rawset(luaState, -3);
+        lua_rawset(luaState, inputIdx);
       }
 
+      // Push function and arguments to stack
+      lua_pushvalue(luaState, functionIdx);
+      lua_pushvalue(luaState, inputIdx);
       if (lua_pcall(luaState, 1, 1, 0) != 0) {
         std::cerr << "Error running function f " << lua_tostring(luaState, -1)
                   << " :::: f given by: " << function << std::endl;
         std::abort();
       }
 
-      for (unsigned col = 0; col < y.cols(); ++col) {
-        y(row, col) = getField(luaState, idxToOutputName[col]);
+      for (int col = 0; col < numOutputs; ++col) {
+        lua_pushvalue(luaState, outputNameIdx + col);
+        lua_gettable(luaState, -2);
+        if (!lua_isnumber(luaState, -1)) {
+          std::cerr << "Tried key " << idxToOutputName[col] << " but it did not return a number."
+                    << std::endl;
+          std::abort();
+        }
+        y(row, col) = lua_tonumber(luaState, -1);
+        lua_pop(luaState, 1);
       }
 
       // Reset stack size to value before function call
       // This should avoid stack overflows
-      lua_settop(luaState, top);
+      lua_settop(luaState, inputIdx);
     }
+
+    lua_settop(luaState, bottom);
+    giveBackState(luaState);
   }
 }
 
@@ -166,7 +182,7 @@ void LuaMap::setMap(const std::set<std::string>& in,
 }
 
 LuaMap::~LuaMap() {
-  for (auto* luaState : luaStates) {
+  for (auto* luaState : idleStates) {
     lua_close(luaState);
   }
 }

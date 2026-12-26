@@ -6,6 +6,7 @@
 #include "easi/util/Matrix.h"
 
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <vector>
@@ -14,8 +15,10 @@
 struct lua_State;
 
 namespace easi {
-double getField(lua_State* L, const std::string& key);
-
+/**
+ * Calls a function f(x) in Lua for every point. x is one table for all points of a thread, whose
+ * entries are replaced before each call.
+ */
 class LuaMap : public Map {
   public:
   void setMap(const std::set<std::string>& in,
@@ -29,10 +32,18 @@ class LuaMap : public Map {
 
   private:
   void executeLuaFunction(const Matrix<double>& x, Matrix<double>& y);
+
+  // A Lua state runs one function at a time. Every thread takes one that no other thread has, and
+  // gives it back when it is done; so several threads may evaluate the map at once, whether they
+  // belong to one parallel region, to several ones, or to none.
+  lua_State* takeState();
+  void giveBackState(lua_State* luaState);
+
   std::string function;
   std::vector<std::string> idxToInputName;
   std::vector<std::string> idxToOutputName;
-  std::vector<lua_State*> luaStates;
+  std::mutex idleStatesMutex;
+  std::vector<lua_State*> idleStates;
 };
 
 } // namespace easi

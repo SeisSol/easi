@@ -310,6 +310,12 @@ if (TESTING)
         easi_add_test(4_lua)
         easi_add_test(6_lua)
         easi_add_test(function_semantics)
+
+        find_package(Threads REQUIRED)
+        add_executable(concurrent tests/concurrent.cpp)
+        target_link_libraries(concurrent PRIVATE easitest Threads::Threads)
+        add_test(CONCURRENT_TEST concurrent ${CMAKE_CURRENT_SOURCE_DIR}/examples/f_120_sumatra.yaml)
+
         if(LUA_LMATHX)
             easi_add_test(function_semantics_lmathx)
         endif()

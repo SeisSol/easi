@@ -9,12 +9,21 @@
 #include <sstream>
 #include <string>
 
+/** Defined if several threads may evaluate one component at once, see easi::Component::evaluate. */
+#define EASI_CONCURRENT_EVALUATION
+
 namespace easi {
 
 class Component {
   public:
   virtual ~Component() {}
 
+  /**
+   * Writes the values at the points of the query through the adapter. The query is not preserved.
+   *
+   * Several threads may evaluate one component at once, each with a query of its own and an adapter
+   * that writes to places of its own.
+   */
   virtual void evaluate(Query& query, ResultAdapter& result) = 0;
   virtual bool accept(int group, const Slice<double>& x) const = 0;
   virtual bool acceptAlways() const = 0;

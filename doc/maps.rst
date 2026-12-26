@@ -141,6 +141,9 @@ The function needs to be called ``f`` and accept a single input parameter.
 This input parameter will contain all input variables in a dictionary.
 The output variables are defined by the extra ``returns`` field.
 
+The dictionary is reused: easi replaces the input variables in it before each call.
+So the function should neither keep it for a later call, nor add entries to it.
+
 .. code-block:: YAML
 
     !LuaMap
