@@ -135,6 +135,11 @@ deleted if is not required anymore.
     model->evaluate(query, adapter);
     delete model;
 
+Several threads may evaluate one model at the same time, as long as each of them has a query of
+its own and an adapter that writes to places of its own.
+For many points, it is faster to let every thread evaluate chunks of the points (of, say, 1000 points)
+than to evaluate all points with one call, as not all components use several threads by themselves.
+
 The whole sample code is listed in the following:
 
 .. code-block:: cpp
