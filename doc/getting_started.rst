@@ -36,6 +36,16 @@ Finally, execute the following lines:
 
 This installs easi into your home directory.
 
+Another CMake project can also build easi as a part of itself, without installing it, and with an ASAGI that it has found
+or added in the same way before:
+
+.. code-block:: cmake
+
+    set(LUA ON)
+    set(ASAGI OFF)
+    add_subdirectory(easi)
+    target_link_libraries(application PRIVATE easi::easi)
+
 Usage example
 -------------
 

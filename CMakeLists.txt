@@ -14,7 +14,15 @@ include(CMakePackageConfigHelpers)
 
 enable_language(CXX)
 
-set( CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake ${CMAKE_MODULE_PATH} )
+set( CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake ${CMAKE_MODULE_PATH} )
+
+# Whether easi is built on its own, or as a part of another project (with add_subdirectory). As a
+# part, it is not installed unless the project asks for it.
+if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    set(EASI_TOP_LEVEL ON)
+else()
+    set(EASI_TOP_LEVEL OFF)
+endif()
 
 option(ASAGI "Enable support for ASAGI" ON)
 option(BUILD_SHARED_LIBS "compile as a shared library" OFF)
@@ -24,6 +32,8 @@ option(EASICUBE "Compile easicube" OFF)
 option(PYTHON_BINDINGS "Compile python bindings" OFF)
 
 option(LUA "Use Lua" ON)
+
+option(EASI_INSTALL "Install easi" ${EASI_TOP_LEVEL})
 
 function(check_parameter parameter_name value options)
 
@@ -52,24 +62,29 @@ endif()
 # the HDF5 high-level library NetCDF needs, to the final link.
 set(EASI_ASAGI_NETCDF OFF)
 if(ASAGI)
-    find_package (asagi)
-    if (asagi_FOUND)
-        if (NOT DEFINED asagi_HDF5)
-            get_target_property(_asagi_target asagi::asagi ALIASED_TARGET)
-            if (NOT _asagi_target)
-                set(_asagi_target asagi::asagi)
-            endif()
-            get_target_property(_asagi_type ${_asagi_target} TYPE)
-            if (_asagi_type STREQUAL "STATIC_LIBRARY")
+    # (a project that easi is a part of may have found ASAGI already, or may build it)
+    if (NOT TARGET asagi::asagi)
+        find_package (asagi)
+        if (NOT asagi_FOUND)
+            find_package (PkgConfig REQUIRED)
+            pkg_check_modules (ASAGI REQUIRED IMPORTED_TARGET asagi)
+            add_library(asagi::asagi ALIAS PkgConfig::ASAGI)
+        endif()
+    endif()
+
+    if (NOT DEFINED asagi_HDF5)
+        get_target_property(_asagi_target asagi::asagi ALIASED_TARGET)
+        if (NOT _asagi_target)
+            set(_asagi_target asagi::asagi)
+        endif()
+        get_target_property(_asagi_type ${_asagi_target} TYPE)
+        get_target_property(_asagi_imported ${_asagi_target} IMPORTED)
+        if (_asagi_target STREQUAL "PkgConfig::ASAGI")
+            # (the list also names the libraries that ASAGI needs itself, e.g. NUMA)
+            if (NOT ASAGI_LINK_LIBRARIES MATCHES "asagi\\${CMAKE_SHARED_LIBRARY_SUFFIX}(;|$)")
                 set(EASI_ASAGI_NETCDF ON)
             endif()
-        endif()
-    else()
-        find_package (PkgConfig REQUIRED)
-        pkg_check_modules (ASAGI REQUIRED IMPORTED_TARGET asagi)
-        add_library(asagi::asagi ALIAS PkgConfig::ASAGI)
-        # (the list also names the libraries that ASAGI needs itself, e.g. NUMA)
-        if (NOT ASAGI_LINK_LIBRARIES MATCHES "asagi\\${CMAKE_SHARED_LIBRARY_SUFFIX}(;|$)")
+        elseif (_asagi_imported AND _asagi_type STREQUAL "STATIC_LIBRARY")
             set(EASI_ASAGI_NETCDF ON)
         endif()
     endif()
@@ -152,6 +167,8 @@ if(ASAGI)
 endif()
 
 add_library(easi ${EASI_SOURCES})
+# the name under which the package config gives easi to other projects
+add_library(easi::easi ALIAS easi)
 target_compile_features(easi PUBLIC cxx_std_17)
 set_target_properties(easi PROPERTIES
     CXX_STANDARD 17
@@ -231,6 +248,8 @@ set_target_properties(easi PROPERTIES INSTALL_RPATH_USE_LINK_PATH True)
 
 set(CONFIG_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/easi)
 
+if (EASI_INSTALL)
+
 install(TARGETS easi EXPORT easi-targets
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -269,6 +288,8 @@ install(
     DESTINATION ${CONFIG_DESTINATION}
 )
 
+endif()
+
 
 ### easicube ###
 
@@ -283,13 +304,15 @@ if(EASICUBE)
             INSTALL_RPATH_USE_LINK_PATH TRUE
         )
 
-        install (TARGETS easicube)
+        if (EASI_INSTALL)
+            install (TARGETS easicube)
+        endif()
     else()
         message(WARNING "easicube needs easi to be compiled with ASAGI. Since this is not the case, easicube will be skipped.")
     endif()
 endif()
 
-if (PYTHON_BINDINGS)
+if (PYTHON_BINDINGS AND EASI_INSTALL)
    #easi_INSTALL_PYTHONDIR can be predefined, e.g. with spack to install the python module with the other python modules
    set(INSTALL_DESTINATION "$<$<BOOL:${easi_INSTALL_PYTHONDIR}>:${easi_INSTALL_PYTHONDIR}/easi>${CONFIG_DESTINATION}/python_wrapper")
    install(TARGETS easi_python
@@ -350,5 +373,29 @@ if (TESTING)
         easi_add_test(101_asagi_nearest)
         easi_add_test(101_asagi_cubic)
     endif ()
+
+    # Builds another project that uses easi, and lets it evaluate a model
+    function(easi_add_consumer_test name)
+        add_test(NAME ${name}_TEST COMMAND ${CMAKE_CTEST_COMMAND}
+            --build-and-test ${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer
+                             ${CMAKE_CURRENT_BINARY_DIR}/consumer/${name}
+            --build-generator ${CMAKE_GENERATOR}
+            --build-options -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} ${ARGN}
+            --test-command consumer)
+    endfunction()
+
+    string(REPLACE ";" "\\;" CONSUMER_PREFIX_PATH "${CMAKE_PREFIX_PATH}")
+
+    easi_add_consumer_test(PART_OF_PROJECT "-DCMAKE_PREFIX_PATH=${CONSUMER_PREFIX_PATH}"
+        -DCONSUMER_EASI_SOURCES=${CMAKE_CURRENT_SOURCE_DIR} -DASAGI=${ASAGI} -DLUA=${LUA})
+
+    if (EASI_INSTALL)
+        set(CONSUMER_INSTALL_DIR ${CMAKE_CURRENT_BINARY_DIR}/consumer/installed)
+        add_test(NAME INSTALL_TEST COMMAND ${CMAKE_COMMAND}
+            -DCMAKE_INSTALL_PREFIX=${CONSUMER_INSTALL_DIR} -P ${CMAKE_CURRENT_BINARY_DIR}/cmake_install.cmake)
+        easi_add_consumer_test(INSTALLED
+            "-DCMAKE_PREFIX_PATH=${CONSUMER_INSTALL_DIR}\\;${CONSUMER_PREFIX_PATH}")
+        set_tests_properties(INSTALLED_TEST PROPERTIES DEPENDS INSTALL_TEST)
+    endif()
 
 endif()
