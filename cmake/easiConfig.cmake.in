@@ -10,6 +10,8 @@ find_dependency(OpenMP)
 find_dependency(yaml-cpp 0.6 REQUIRED)
 
 if (EASI_ASAGI)
+    # easi links MPI with ASAGI; and older versions of ASAGI need it to be found before them
+    find_dependency(MPI)
     find_package(asagi QUIET CONFIG)
     if (NOT asagi_FOUND)
         find_dependency(PkgConfig)
