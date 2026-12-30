@@ -330,6 +330,8 @@ if (TESTING)
         tests/special.f90
     )
     target_link_libraries(easitest PUBLIC easi)
+    # The tests check their results with assertions, also in release builds
+    target_compile_options(easitest PUBLIC $<$<COMPILE_LANGUAGE:CXX>:-UNDEBUG>)
 
     function(easi_add_test name)
         add_executable(${name} tests/${name}.cpp)
