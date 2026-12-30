@@ -374,6 +374,8 @@ if (TESTING)
         easi_add_test(101_asagi)
         easi_add_test(101_asagi_nearest)
         easi_add_test(101_asagi_cubic)
+        easi_add_test(102_asagi_rectilinear)
+        set_tests_properties(102_ASAGI_RECTILINEAR_TEST PROPERTIES SKIP_RETURN_CODE 77)
     endif ()
 
     # Builds another project that uses easi, and lets it evaluate a model

@@ -60,6 +60,20 @@ void ASAGI::setGrid(const std::set<std::string>& in,
     m_min[d] = grid->getMin(d);
     m_max[d] = grid->getMax(d);
 
+    m_coordinates[d].clear();
+#ifdef ASAGI_HAS_COORDINATES
+    if (!grid->isUniform(d)) {
+      m_num[d] = static_cast<unsigned>(grid->getSize(d));
+      m_coordinates[d].resize(m_num[d]);
+      for (unsigned i = 0; i < m_num[d]; ++i) {
+        m_coordinates[d][i] = grid->getCoordinate(d, i);
+      }
+      m_origin[d] = m_coordinates[d].front();
+      m_delta[d] = (m_coordinates[d].back() - m_coordinates[d].front()) / (m_num[d] - 1);
+      continue;
+    }
+#endif
+
     const double delta = grid->getDelta(d);
     if (std::isfinite(m_min[d]) && std::isfinite(m_max[d]) && std::isfinite(delta) && delta > 0.0) {
       m_origin[d] = m_min[d];
@@ -98,7 +112,8 @@ void ASAGI::sample(const int* index, double* values) const {
   float buffer[MaxValues];
 
   for (unsigned d = 0; d < m_dimensions; ++d) {
-    pos[d] = m_origin[d] + index[d] * m_delta[d];
+    pos[d] =
+        m_coordinates[d].empty() ? m_origin[d] + index[d] * m_delta[d] : m_coordinates[d][index[d]];
   }
   m_grid->getBuf(buffer, pos);
   for (unsigned v = 0; v < m_numValues; ++v) {
