@@ -2,7 +2,7 @@
 components:
   - !GroupFilter
     groups: [1]
-    components:
+    components: !ConstantMap
       map:
         rho:           2.39e3
         bulk_solid:   22.6e9
@@ -16,7 +16,7 @@ components:
         viscosity:     6.9e-4
   - !GroupFilter
     groups: [2]
-    components:
+    components: !ConstantMap
       map:
         rho:           2.664e3
         bulk_solid:   32.3e9
