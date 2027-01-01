@@ -240,7 +240,7 @@ http://scecdata.usc.edu/cvws/download/tpv16/TPV16\_17\_Description\_v03.pdf).
 Grid interpolation
 ------------------
 
-Components that read from a uniform Cartesian grid (ASAGI and SCECFile)
+Components that read from a Cartesian grid (ASAGI and SCECFile)
 share the same set of interpolation schemes. All of them are separable, that is, the multi-dimensional interpolant is the tensor product of
 one-dimensional interpolants.
 
@@ -274,6 +274,21 @@ sampled values at the grid points exactly, but unlike ``linear`` its first
 derivative is continuous. This matters wherever the interpolated field enters a
 computation that is sensitive to kinks, for example fault friction parameters.
 
+Grid points with different distances
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The grid points of an ``!ASAGI`` file may have different distances along an axis,
+e.g. become coarser with depth, as long as their coordinates ascend or descend.
+``nearest`` then takes the closest grid point, and ``linear`` interpolates between
+the two neighbours. ``cubic`` takes the derivative at a grid point from the
+parabola through this point and its two neighbours, which is Keys' scheme if the
+distances are the same. The properties in the table above hold here, too, with the
+largest distance for :math:`h`.
+
+This needs an ASAGI that reads all coordinates of a file (one that defines
+``ASAGI_HAS_COORDINATES`` in ``asagi.h``). An older one only uses the first and the
+last coordinate, and places the others at equal distances in between.
+
 Choosing a scheme
 ^^^^^^^^^^^^^^^^^
 
@@ -285,7 +300,9 @@ meaningless.
 overshoots by roughly 7% of the jump height, so an interpolated value may leave
 the range of the surrounding samples. For quantities that must stay positive,
 such as density or wave speeds, and for models with strong contrasts such as
-sediment basins or the Moho, prefer ``linear``.
+sediment basins or the Moho, prefer ``linear``. The overshoot is larger where the
+grid points are further apart next to the contrast than across it: 20% of the jump
+height if the distance is twice as large there, and 60% if it is five times as large.
 
 ``cubic`` reads 4 grid points per axis instead of 2, i.e. 64 instead of 8
 points in three dimensions. Since query points are usually clustered, easi

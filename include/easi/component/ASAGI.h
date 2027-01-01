@@ -31,6 +31,9 @@ class ASAGI : public Grid<ASAGI> {
                unsigned numberOfThreads);
 
   void gridGeometry(double* min, double* delta, unsigned* num) const;
+  const double* gridCoordinates(unsigned dimension) const {
+    return m_coordinates[dimension].empty() ? nullptr : m_coordinates[dimension].data();
+  }
   void sample(const int* index, double* values) const;
   inline unsigned permutation(unsigned index) const { return m_permutation[index]; }
 
@@ -54,6 +57,9 @@ class ASAGI : public Grid<ASAGI> {
   double m_origin[MaxDimensions];
   double m_delta[MaxDimensions];
   unsigned m_num[MaxDimensions];
+
+  // Coordinates of the grid points where their spacing differs, empty otherwise
+  std::vector<double> m_coordinates[MaxDimensions];
 };
 
 } // namespace easi

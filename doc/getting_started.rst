@@ -15,6 +15,9 @@ Easi depends on the following three projects:
 -  `Lua <https://www.lua.org/download.html>`__
 
 Only yaml-cpp (version 0.6.x) is a required dependency.
+easi does not link NetCDF itself: ASAGI reads the files and brings the libraries it uses with it.
+Only for a static ASAGI from before its HDF5 support, easi links NetCDF and the HDF5 high-level
+library in its place; ``easicube`` writes NetCDF files and needs NetCDF in any case.
 The compilation of dependencies is detailed in :doc:`compiling_dependencies`.
 
 Compilation
@@ -32,6 +35,16 @@ Finally, execute the following lines:
     make -j4 install
 
 This installs easi into your home directory.
+
+Another CMake project can also build easi as a part of itself, without installing it, and with an ASAGI that it has found
+or added in the same way before:
+
+.. code-block:: cmake
+
+    set(LUA ON)
+    set(ASAGI OFF)
+    add_subdirectory(easi)
+    target_link_libraries(application PRIVATE easi::easi)
 
 Usage example
 -------------

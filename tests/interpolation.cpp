@@ -39,7 +39,8 @@ using SampleFunction = std::function<double(const double*, unsigned)>;
  * A grid backend that tabulates an analytic function.
  *
  * This is also the reference for what Grid<Derived> expects of a backend:
- * gridGeometry(), sample() and permutation().
+ * gridGeometry(), sample(), permutation(), and gridCoordinates() for axes on
+ * which the spacing of the grid points differs.
  */
 class TestGrid : public easi::Grid<TestGrid> {
   public:
@@ -48,40 +49,21 @@ class TestGrid : public easi::Grid<TestGrid> {
            const std::vector<unsigned>& num,
            unsigned numValues,
            const SampleFunction& f)
-      : m_min(min), m_delta(delta), m_num(num), m_numValues(numValues) {
-    static const char* const coordinateNames[] = {"a", "b", "c", "d", "e", "f"};
-    static const char* const valueNames[] = {"p", "q", "r", "s", "t", "u"};
+      : m_min(min), m_delta(delta), m_num(num), m_coordinates(num.size()), m_numValues(numValues) {
+    tabulate(f);
+  }
 
-    std::set<std::string> in;
-    std::set<std::string> out;
-    for (unsigned d = 0; d < m_num.size(); ++d) {
-      in.insert(coordinateNames[d]);
+  /** Each axis has the given coordinates. */
+  TestGrid(const std::vector<std::vector<double>>& coordinates,
+           unsigned numValues,
+           const SampleFunction& f)
+      : m_coordinates(coordinates), m_numValues(numValues) {
+    for (const auto& axis : coordinates) {
+      m_min.push_back(axis.front());
+      m_delta.push_back((axis.back() - axis.front()) / (axis.size() - 1));
+      m_num.push_back(static_cast<unsigned>(axis.size()));
     }
-    for (unsigned v = 0; v < numValues; ++v) {
-      out.insert(valueNames[v]);
-    }
-    setIn(in);
-    setOut(out);
-
-    m_stride.resize(m_num.size());
-    std::size_t total = 1;
-    for (unsigned d = 0; d < m_num.size(); ++d) {
-      m_stride[d] = total;
-      total *= m_num[d];
-    }
-
-    m_values.resize(total * numValues);
-    std::vector<double> position(m_num.size());
-    for (std::size_t flat = 0; flat < total; ++flat) {
-      std::size_t rest = flat;
-      for (unsigned d = 0; d < m_num.size(); ++d) {
-        position[d] = m_min[d] + static_cast<double>(rest % m_num[d]) * m_delta[d];
-        rest /= m_num[d];
-      }
-      for (unsigned v = 0; v < numValues; ++v) {
-        m_values[flat * numValues + v] = f(position.data(), v);
-      }
-    }
+    tabulate(f);
   }
 
   void gridGeometry(double* min, double* delta, unsigned* num) const {
@@ -90,6 +72,10 @@ class TestGrid : public easi::Grid<TestGrid> {
       delta[d] = m_delta[d];
       num[d] = m_num[d];
     }
+  }
+
+  const double* gridCoordinates(unsigned dimension) const {
+    return m_coordinates[dimension].empty() ? nullptr : m_coordinates[dimension].data();
   }
 
   void sample(const int* index, double* values) const {
@@ -131,9 +117,48 @@ class TestGrid : public easi::Grid<TestGrid> {
   unsigned numberOfThreads() const override { return 1; }
 
   private:
+  void tabulate(const SampleFunction& f) {
+    static const char* const coordinateNames[] = {"a", "b", "c", "d", "e", "f"};
+    static const char* const valueNames[] = {"p", "q", "r", "s", "t", "u"};
+
+    std::set<std::string> in;
+    std::set<std::string> out;
+    for (unsigned d = 0; d < m_num.size(); ++d) {
+      in.insert(coordinateNames[d]);
+    }
+    for (unsigned v = 0; v < m_numValues; ++v) {
+      out.insert(valueNames[v]);
+    }
+    setIn(in);
+    setOut(out);
+
+    m_stride.resize(m_num.size());
+    std::size_t total = 1;
+    for (unsigned d = 0; d < m_num.size(); ++d) {
+      m_stride[d] = total;
+      total *= m_num[d];
+    }
+
+    m_values.resize(total * m_numValues);
+    std::vector<double> position(m_num.size());
+    for (std::size_t flat = 0; flat < total; ++flat) {
+      std::size_t rest = flat;
+      for (unsigned d = 0; d < m_num.size(); ++d) {
+        const std::size_t index = rest % m_num[d];
+        position[d] = m_coordinates[d].empty() ? m_min[d] + static_cast<double>(index) * m_delta[d]
+                                               : m_coordinates[d][index];
+        rest /= m_num[d];
+      }
+      for (unsigned v = 0; v < m_numValues; ++v) {
+        m_values[flat * m_numValues + v] = f(position.data(), v);
+      }
+    }
+  }
+
   std::vector<double> m_min;
   std::vector<double> m_delta;
   std::vector<unsigned> m_num;
+  std::vector<std::vector<double>> m_coordinates;
   std::vector<std::size_t> m_stride;
   unsigned m_numValues;
   std::vector<double> m_values;
@@ -371,6 +396,154 @@ void testDegenerateDimension() {
   checkClose(grid.interpolate({{2.0, 42.0}})[0], 5.0, 1e-13, "degenerate dimension, off the grid");
 }
 
+// Coordinates whose spacing changes by up to a factor of 5 between neighbours.
+const std::vector<double> UnevenAxis = {
+    -2.0, -1.9, -1.4, -1.0, -0.9, -0.5, 0.0, 0.3, 0.4, 0.9, 1.3, 1.4, 1.6, 2.4, 2.6, 3.0, 3.5};
+
+void testCoordinatesWithSameSpacing() {
+  // Coordinates with the same spacing must give the same results as a uniform
+  // axis, also at the grid points and outside of the grid.
+  auto f = [](const double* p, unsigned) { return std::sin(1.7 * p[0]) + 0.3 * p[0]; };
+  std::vector<double> axis;
+  for (unsigned i = 0; i < 12; ++i) {
+    axis.push_back(0.5 + 0.25 * i);
+  }
+  for (auto type : {easi::InterpolationType::Nearest,
+                    easi::InterpolationType::Linear,
+                    easi::InterpolationType::Cubic}) {
+    TestGrid uniform({0.5}, {0.25}, {12}, 1, f);
+    TestGrid rectilinear({axis}, 1, f);
+    uniform.setInterpolationType(type);
+    rectilinear.setInterpolationType(type);
+    for (int i = -10; i <= 230; ++i) {
+      const double x = 0.5 + 0.0125 * i;
+      checkClose(rectilinear.interpolate({{x}})[0],
+                 uniform.interpolate({{x}})[0],
+                 1e-14,
+                 std::string("coordinates with the same spacing (") +
+                     easi::interpolationTypeToString(type) + ")");
+    }
+  }
+}
+
+void testRectilinearPolynomials() {
+  // The schemes reproduce the same polynomials as on a uniform grid; here in
+  // two dimensions, one of them uniform.
+  for (auto type : {easi::InterpolationType::Linear, easi::InterpolationType::Cubic}) {
+    const unsigned maxDegree = type == easi::InterpolationType::Linear ? 1 : 2;
+    for (unsigned degree = 0; degree <= 3; ++degree) {
+      auto f = [degree](const double* p, unsigned) {
+        return std::pow(p[0], degree) * (1.0 + p[1]);
+      };
+      TestGrid grid({UnevenAxis, {0.0, 1.0, 2.0, 3.0, 4.0}}, 1, f);
+      grid.setInterpolationType(type);
+
+      double maxError = 0.0;
+      for (int i = 0; i <= 60; ++i) {
+        // The cells in the interior, where the full stencil fits
+        const std::vector<double> x = {-1.9 + 4.9 * i / 60.0, 1.0 + i / 60.0};
+        maxError = std::max(maxError, std::fabs(grid.interpolate({x})[0] - f(x.data(), 0)));
+      }
+
+      const std::string what = std::string(easi::interpolationTypeToString(type)) +
+                               " reproduction of x^" + std::to_string(degree) +
+                               " with uneven spacing";
+      if (degree <= maxDegree) {
+        checkClose(maxError, 0.0, 1e-12, what + " (must be exact)");
+      } else {
+        check(maxError > 1e-6, what + " (must not be exact)");
+      }
+    }
+  }
+}
+
+void testRectilinearCubicIsSmooth() {
+  // Values and first derivatives are continuous at the grid points.
+  auto f = [](const double* p, unsigned) { return std::cos(4.0 * p[0]); };
+  TestGrid grid({UnevenAxis}, 1, f);
+  grid.setInterpolationType(easi::InterpolationType::Cubic);
+  const double h = 1e-5;
+  for (unsigned i = 2; i + 2 < UnevenAxis.size(); ++i) {
+    const double x = UnevenAxis[i];
+    const auto y = grid.interpolate({{x - 2 * h}, {x - h}, {x}, {x + h}, {x + 2 * h}});
+    checkClose(y[2], f(&x, 0), 1e-13, "cubic reproduces node values with uneven spacing");
+    const double below = (y[0] - 4 * y[1] + 3 * y[2]) / (2 * h);
+    const double above = (-3 * y[2] + 4 * y[3] - y[4]) / (2 * h);
+    checkClose(below, above, 1e-7, "the derivative of cubic is continuous with uneven spacing");
+  }
+}
+
+void testRectilinearOrder() {
+  // Spacings of h and 2 h in turn
+  auto f = [](const double* p, unsigned) { return std::sin(3.1 * p[0]); };
+  for (auto type : {easi::InterpolationType::Linear, easi::InterpolationType::Cubic}) {
+    std::vector<double> errors;
+    for (unsigned n : {32u, 64u, 128u}) {
+      std::vector<double> axis = {0.0};
+      for (unsigned i = 0; i < n; ++i) {
+        axis.push_back(axis.back() + (1.0 + i % 2) / (1.5 * n));
+      }
+      TestGrid grid({axis}, 1, f);
+      grid.setInterpolationType(type);
+      double maxError = 0.0;
+      for (int i = 0; i <= 500; ++i) {
+        const double x = 0.2 + 0.6 * i / 500.0;
+        maxError = std::max(maxError, std::fabs(grid.interpolate({{x}})[0] - f(&x, 0)));
+      }
+      errors.push_back(maxError);
+    }
+    const double order = std::log2(errors[1] / errors[2]);
+    std::printf("  %-8s order %.2f with uneven spacing (errors %.3e -> %.3e)\n",
+                easi::interpolationTypeToString(type),
+                order,
+                errors.front(),
+                errors.back());
+    check(std::fabs(order - (type == easi::InterpolationType::Linear ? 2.0 : 3.0)) < 0.25,
+          std::string("convergence order with uneven spacing of ") +
+              easi::interpolationTypeToString(type));
+  }
+}
+
+void testRectilinearNearestAndBoundary() {
+  auto f = [](const double* p, unsigned) { return p[0]; };
+  TestGrid grid({{0.0, 1.0, 5.0, 6.0, 20.0}}, 1, f);
+  grid.setInterpolationType(easi::InterpolationType::Nearest);
+  const double pairs[][2] = {{-3.0, 0.0},
+                             {0.4, 0.0},
+                             {0.6, 1.0},
+                             {2.9, 1.0},
+                             {3.1, 5.0},
+                             {12.9, 6.0},
+                             {13.1, 20.0},
+                             {99.0, 20.0}};
+  for (const auto& pair : pairs) {
+    checkClose(grid.interpolate({{pair[0]}})[0],
+               pair[1],
+               0.0,
+               "nearest takes the closest grid point with uneven spacing");
+  }
+
+  // Two grid points meet exactly halfway, whatever their coordinates are.
+  const std::vector<double> axis{-0.3, 0.1, 0.4, 1.7, 1.9, 5300000.1};
+  auto coordinate = [](const double* p, unsigned) { return p[0]; };
+  TestGrid odd({axis}, 1, coordinate);
+  odd.setInterpolationType(easi::InterpolationType::Nearest);
+  for (std::size_t i = 0; i + 1 < axis.size(); ++i) {
+    const double middle = 0.5 * (axis[i] + axis[i + 1]);
+    const double before = std::nextafter(middle, axis[i]);
+    checkClose(odd.interpolate({{before}})[0], axis[i], 0.0, "nearest just below the middle");
+    checkClose(odd.interpolate({{middle}})[0], axis[i + 1], 0.0, "nearest in the middle");
+  }
+
+  // Where the cubic stencil does not fit, linear interpolation takes over.
+  auto g = [](const double* p, unsigned) { return p[0] * p[0]; };
+  TestGrid cubic({{0.0, 1.0, 5.0, 6.0, 20.0}}, 1, g);
+  cubic.setInterpolationType(easi::InterpolationType::Cubic);
+  checkClose(cubic.interpolate({{0.25}})[0], 0.25, 1e-15, "first cell with uneven spacing");
+  checkClose(cubic.interpolate({{13.0}})[0], 218.0, 1e-12, "last cell with uneven spacing");
+  checkClose(cubic.interpolate({{99.0}})[0], 400.0, 1e-12, "clamping with uneven spacing");
+}
+
 void testTypeParsing() {
   check(easi::interpolationTypeFromString("CUBIC") == easi::InterpolationType::Cubic,
         "interpolation type parsing is case insensitive");
@@ -398,6 +571,11 @@ int main() {
   testThreeDimensionalAndMultipleValues();
   testStencilCache();
   testDegenerateDimension();
+  testCoordinatesWithSameSpacing();
+  testRectilinearPolynomials();
+  testRectilinearCubicIsSmooth();
+  testRectilinearOrder();
+  testRectilinearNearestAndBoundary();
   testTypeParsing();
 
   if (failures != 0) {

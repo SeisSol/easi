@@ -14,13 +14,17 @@
 namespace easi {
 
 /**
- * Base class for components that interpolate on a uniform Cartesian grid.
+ * Base class for components that interpolate on a Cartesian grid.
  *
  * Derived classes (the grid backends) must provide
  *
  *   void gridGeometry(double* min, double* delta, unsigned* num) const;
  *   void sample(const int* index, double* values) const;
  *   unsigned permutation(unsigned index) const;
+ *
+ * and may provide
+ *
+ *   const double* gridCoordinates(unsigned dimension) const;
  *
  * where
  *
@@ -32,7 +36,10 @@ namespace easi {
  *                 [0, num[d] - 1] in every dimension, so backends need not
  *                 range-check it;
  *   permutation   maps the position of a value within sample()'s output to
- *                 its column in the result matrix.
+ *                 its column in the result matrix;
+ *   gridCoordinates  returns the ascending coordinates of the grid points
+ *                 along an axis where their spacing differs, or a null pointer
+ *                 (as the default does) where gridGeometry() describes them.
  *
  * All index arithmetic, weighting and boundary handling lives here, so that a
  * backend only has to know how to read a single grid point. This class is
@@ -54,6 +61,8 @@ class Grid : public Map {
     m_interpolationType = interpolationType;
   }
   InterpolationType interpolationType() const { return m_interpolationType; }
+
+  const double* gridCoordinates(unsigned /*dimension*/) const { return nullptr; }
 
   protected:
   virtual unsigned numberOfThreads() const = 0;
@@ -114,8 +123,12 @@ Matrix<double> Grid<GridImpl>::mapWith(Matrix<double>& x) {
   unsigned num[MaxDimensions];
   gridGeometry(min, delta, num);
 
+  // Null pointers for the axes with the same spacing everywhere.
+  const double* coordinates[MaxDimensions];
+
   for (unsigned d = 0; d < dim; ++d) {
-    if (!(delta[d] > 0.0) || num[d] == 0) {
+    coordinates[d] = static_cast<const GridImpl*>(this)->gridCoordinates(d);
+    if (!(delta[d] > 0.0) || num[d] < (coordinates[d] == nullptr ? 1U : 2U)) {
       std::ostringstream os;
       os << "Degenerate grid in dimension " << d << " (spacing " << delta[d] << ", " << num[d]
          << " points).";
@@ -163,33 +176,43 @@ Matrix<double> Grid<GridImpl>::mapWith(Matrix<double>& x) {
       for (unsigned d = 0; d < dim; ++d) {
         double* w = weights + d * MaxStencilWidth;
 
-        // Position in grid coordinates, clamped into [0, num - 1]. Points
-        // outside the grid are pulled onto the boundary, i.e. the interpolant
-        // is extended constantly. The clamp is written so that a non-finite
-        // coordinate ends up at 0 rather than overflowing the cast below.
-        const double top = static_cast<double>(num[d] - 1);
-        double raw = (xi(d) - min[d]) * deltaInv[d];
-        if (!(raw > 0.0)) {
-          raw = 0.0;
-        } else if (raw > top) {
-          raw = top;
-        }
-
-        if (Kernel.roundToNearest) {
-          start[d] = static_cast<int>(std::lround(raw));
-          w[0] = 1.0;
-          continue;
-        }
-
-        const long maxBase = (num[d] >= 2) ? static_cast<long>(num[d]) - 2 : 0;
-        const double lower = std::floor(raw);
-        long index = static_cast<long>(lower);
-        double s;
-        if (index > maxBase) {
-          index = maxBase;
-          s = (num[d] >= 2) ? 1.0 : 0.0;
+        long index;
+        double s = 0.0;
+        if (coordinates[d] != nullptr) {
+          if (Kernel.roundToNearest) {
+            start[d] = static_cast<int>(nearestPoint(coordinates[d], num[d], xi(d)));
+            w[0] = 1.0;
+            continue;
+          }
+          index = static_cast<long>(gridCell(coordinates[d], num[d], xi(d), s));
         } else {
-          s = raw - lower;
+          // Position in grid coordinates, clamped into [0, num - 1]. Points
+          // outside the grid are pulled onto the boundary, i.e. the interpolant
+          // is extended constantly. The clamp is written so that a non-finite
+          // coordinate ends up at 0 rather than overflowing the cast below.
+          const double top = static_cast<double>(num[d] - 1);
+          double raw = (xi(d) - min[d]) * deltaInv[d];
+          if (!(raw > 0.0)) {
+            raw = 0.0;
+          } else if (raw > top) {
+            raw = top;
+          }
+
+          if (Kernel.roundToNearest) {
+            start[d] = static_cast<int>(std::lround(raw));
+            w[0] = 1.0;
+            continue;
+          }
+
+          const long maxBase = (num[d] >= 2) ? static_cast<long>(num[d]) - 2 : 0;
+          const double lower = std::floor(raw);
+          index = static_cast<long>(lower);
+          if (index > maxBase) {
+            index = maxBase;
+            s = (num[d] >= 2) ? 1.0 : 0.0;
+          } else {
+            s = raw - lower;
+          }
         }
 
         // Shift the stencil window so that it lies inside the grid. Where the
@@ -214,7 +237,11 @@ Matrix<double> Grid<GridImpl>::mapWith(Matrix<double>& x) {
           }
           const unsigned slotOfBase = static_cast<unsigned>(index - windowStart);
           if (num[d] >= Width && slotOfBase == static_cast<unsigned>(-Kernel.offset)) {
-            interpolationWeights(Type, s, w);
+            if (coordinates[d] == nullptr) {
+              interpolationWeights(Type, s, w);
+            } else {
+              cubicWeights(coordinates[d] + windowStart, s, w);
+            }
           } else {
             linearFallbackWeights(Width, slotOfBase, s, w);
           }
